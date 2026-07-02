@@ -5,3 +5,9 @@ node_modules/
 # OpenCode / oh-my-openagent workflow 잔재
 .omo/
 .codegraph
+
+# Vercel: 배포 부산물 추적 (project.json + README.txt)
+# 패턴이 아니라 명시적으로 두 파일만 추적 — 나머지는 .vercel/* 무시
+.vercel/*
+!/.vercel/project.json
+!/.vercel/README.txt
