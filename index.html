@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>🎆 Particle Fireworks · 형광 파티클 엔진 v2</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 50% 60%, #0a0820 0%, #04030f 55%, #000003 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", sans-serif;
+    color: #fff;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    cursor: crosshair;
+    background: transparent;
+  }
+
+  /* ── Initial center hint that fades after first interaction ── */
+  .hint {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    color: rgba(220, 220, 255, 0.55);
+    font-size: 12px;
+    font-weight: 300;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    text-shadow: 0 0 8px rgba(120, 80, 255, 0.5), 0 0 16px rgba(255, 80, 200, 0.25);
+    opacity: 1;
+    transition: opacity 1.2s ease 0.3s;
+    z-index: 10;
+    text-align: center;
+    line-height: 1.7;
+  }
+  body.interacted .hint { opacity: 0; }
+
+  /* ── Bottom chip strip — TYPE / PALETTE / AUTO / FPS ── */
+  .chips {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 10;
+    max-width: calc(100vw - 24px);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: rgba(255, 255, 255, 0.78);
+    font: 600 10px/1 "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: 1.3px;
+    text-transform: uppercase;
+    transition: color 0.2s, border-color 0.2s, background 0.2s;
+  }
+  .chip .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 0 6px currentColor;
+  }
+  #chipAuto.is-on {
+    color: #38ff88;
+    border-color: rgba(56, 255, 136, 0.35);
+    background: rgba(56, 255, 136, 0.10);
+  }
+  #chipAuto.is-on .dot { background: #38ff88; color: #38ff88; }
+  #chipFps { color: rgba(255, 255, 255, 0.5); border-color: rgba(255,255,255,0.07); }
+
+  /* ── Top-right kbd help line ── */
+  .kbd-hint {
+    position: fixed;
+    top: 12px;
+    right: 14px;
+    color: rgba(255, 255, 255, 0.32);
+    font: 10px/1.6 -apple-system, sans-serif;
+    letter-spacing: 1px;
+    pointer-events: none;
+    z-index: 10;
+    text-align: right;
+    text-transform: uppercase;
+  }
+  .kbd-hint kbd {
+    display: inline-block;
+    margin: 0 2px;
+    padding: 2px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.7);
+    font-family: inherit;
+    font-size: 9px;
+    line-height: 1;
+    letter-spacing: 0.5px;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hint">
+  click · drag to aim<br/>
+  <span style="opacity:.55; font-size:10px;">type 1–6 · palette P · auto Space · clear C</span>
+</div>
+
+<div class="chips">
+  <span class="chip" id="chipType">    <span class="dot" id="chipTypeDot"></span><span id="uiType">CHRY&nbsp;·&nbsp;1</span></span>
+  <span class="chip" id="chipPalette"> <span class="dot" id="chipPaletteDot"></span><span id="uiPalette">NEON&nbsp;·&nbsp;P</span></span>
+  <span class="chip" id="chipParticles"><span class="dot"></span><span id="uiParticles">PARTICLES&nbsp;·&nbsp;0</span></span>
+  <span class="chip" id="chipAuto">    <span class="dot"></span><span id="uiAuto">AUTO&nbsp;OFF</span></span>
+  <span class="chip" id="chipFps">     <span id="uiFps">FPS&nbsp;·&nbsp;60</span></span>
+</div>
+
+<div class="kbd-hint">
+  <kbd>1</kbd>–<kbd>6</kbd> type
+  <kbd>P</kbd> palette
+  <kbd>Space</kbd> auto
+  <kbd>C</kbd> clear
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 1 · Config — physics constants, pool size, tweakables ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  const CFG = {
+    // Physics (per-frame, tuned for 60fps)
+    GRAVITY        : 0.07,
+    AIR_DRAG       : 0.992,
+    TRAIL_FADE     : 0.16,
+    GROUND_BOUNCE  : 0.55,
+    GROUND_FRICT   : 0.78,
+    SLIDE_FRICT    : 0.82,
+    SLIDE_STOP     : 0.04,
+
+    // Pool — raised to 10k so crossette splits + multi-firework coexist
+    PARTICLE_LIMIT : 10000,
+
+    // Renderer
+    DPR_CAP        : 2,
+
+    // Camera shake (added on top of DPR transform)
+    SHAKE_DECAY    : 0.86,
+
+    // Auto-show pacing (ms)
+    AUTO_MIN       : 550,
+    AUTO_MAX       : 1300,
+
+    // Drag-launch
+    DRAG_DEAD      : 6,           // px below which drag is ignored
+    DRAG_MAX_DIST  : 240,         // px where drag-bias saturates
+
+    // Cap so auto-show never starves
+    AUTO_POOL_CEIL : 0.75,
+  };
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 2 · Palettes — named hue generators                  ║
+  // ║   Each firework picks ONE base hue from the active palette,    ║
+  // ║   then individual particles spread ±hueSpread around it.       ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  const PALETTES = {
+    neon      : () => Math.random() * 360,
+    sunset    : () => (Math.random() < 0.55 ? 5 + Math.random() * 25   // orange-red
+                                            : 35 + Math.random() * 20), // gold
+    aurora    : () => 80 + Math.random() * 140,        // green → blue
+    twilight  : () => 240 + Math.random() * 100,       // blue → magenta
+    candy     : () => [300, 320, 340, 0, 20, 40][(Math.random() * 6) | 0],
+    ember     : () => 8 + Math.random() * 18,          // deep red-amber
+  };
+  const PALETTE_ORDER = ['neon', 'sunset', 'aurora', 'twilight', 'candy', 'ember'];
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 3 · Firework types — declarative configs              ║
+  // ║   Each type owns its own count, angle curve, speed curve,      ║
+  // ║   decay rate, hue spread, and optional special behaviour.     ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  const TYPES = {
+    chrysanthemum: {
+      count      : () => 1500 + ((Math.random() * 800) | 0),
+      angle      : () =>  Math.random() * Math.PI * 2,
+      speed      : () =>  Math.pow(Math.random(), 0.55) * 11 + 2,
+      decay      : () =>  0.005 + Math.random() * 0.014,
+      size       : () =>  1.2 + Math.random() * 2.3,
+      hueSpread  : 70,
+      special    : null,
+    },
+    ring: {
+      // Uniform-angle ring: evenly spaced angles, near-equal speeds.
+      // Tiny angular jitter adds anti-aliasing sparkle without dissolving the ring.
+      count      : () =>  900 + ((Math.random() * 400) | 0),
+      angle      : (i, n) => (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.04,
+      speed      : () =>  6.5 + Math.random() * 2.5,
+      decay      : () =>  0.006 + Math.random() * 0.010,
+      size       : () =>  1.0 + Math.random() * 1.5,
+      hueSpread  : 24,
+      special    : null,
+    },
+    willow: {
+      // Slow-fall, long-life golden droplets — like a willow tree.
+      // The type sets its own hue (golden) regardless of palette.
+      count      : () => 1200 + ((Math.random() * 400) | 0),
+      angle      : () =>  Math.random() * Math.PI * 2,
+      speed      : () =>  Math.pow(Math.random(), 0.5) * 5.5 + 1.6,
+      decay      : () =>  0.0015 + Math.random() * 0.003,     // ~5-12s lifetime
+      size       : () =>  1.4 + Math.random() * 1.7,
+      hueSpread  : 0,
+      special    : 'willow',
+      hueBase    : () => 38 + Math.random() * 18,             // amber gold
+    },
+    crossette: {
+      // Particles travel, then mid-air split into 3 fan-outs.
+      // Achieved by `splitDelay` countdown in update().
+      count      : () =>  650 + ((Math.random() * 300) | 0),
+      angle      : () =>  Math.random() * Math.PI * 2,
+      speed      : () =>  Math.pow(Math.random(), 0.4) * 9.5 + 2.6,
+      decay      : () =>  0.003 + Math.random() * 0.005,        // ~3-7s lifetime
+      size       : () =>  1.2 + Math.random() * 1.8,
+      hueSpread  : 50,
+      special    : 'split',
+    },
+    palm: {
+      // Few but large particles; thicker visual weight, longer life.
+      count      : () =>  500 + ((Math.random() * 250) | 0),
+      angle      : () =>  Math.random() * Math.PI * 2,
+      speed      : () =>  Math.pow(Math.random(), 0.55) * 8.5 + 1.8,
+      decay      : () =>  0.003 + Math.random() * 0.008,
+      size       : () =>  2.4 + Math.random() * 2.4,
+      hueSpread  : 35,
+      special    : null,
+      shakeOnLaunch : 5,
+    },
+    strobe: {
+      // Flashing particles — alpha pulses via per-particle phase.
+      count      : () => 1100 + ((Math.random() * 400) | 0),
+      angle      : () =>  Math.random() * Math.PI * 2,
+      speed      : () =>  Math.pow(Math.random(), 0.5) * 9 + 2,
+      decay      : () =>  0.008 + Math.random() * 0.012,
+      size       : () =>  1.1 + Math.random() * 1.9,
+      hueSpread  : 90,
+      special    : 'strobe',
+    },
+  };
+  const TYPE_ORDER = ['chrysanthemum', 'ring', 'willow', 'crossette', 'palm', 'strobe'];
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 4 · State + particle pool                             ║
+  // ║  Pre-allocated pool ⇒ zero allocation in hot path ⇒ no GC.     ║
+  // ║  Slots [0..alive) are active; [alive..LIMIT) are free.          ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  let W = 0, H = 0, DPR = 1;
+
+  const P = new Array(CFG.PARTICLE_LIMIT);
+  for (let i = 0; i < CFG.PARTICLE_LIMIT; i++) {
+    P[i] = {
+      x: 0, y: 0, vx: 0, vy: 0,
+      hue: 0, sat: 100, light: 60,
+      life: 0, decay: 0.01, size: 2,
+      onGround: false,
+      splitDelay: -1,         // >0 = frames until mid-air split, -1 = none
+      strobePhase: 0,         // current phase for strobe particles
+      strobeRate : 0,         // phase increment per frame
+    };
+  }
+  let alive = 0;
+
+  // Burst flash glows — separate from particles, short-lived
+  const F = [];    // { x, y, hue, life, maxR }
+
+  // Camera shake
+  let shakeAmt = 0;
+  let shakeX = 0, shakeY = 0;
+
+  // Drag state
+  let drag = null;  // { sx, sy, x, y, dx, dy, alive }
+
+  // UI / input state
+  let currentType    = 'chrysanthemum';
+  let currentPalette = 'neon';
+  let autoShow       = false;
+  let autoShowTimer  = null;
+  let lastFrameAt    = 0;
+  let fpsEMA         = 60;
+
+  // Cached DOM
+  const canvas      = document.getElementById('c');
+  const ctx         = canvas.getContext('2d', { alpha: false });
+  const $uiType     = document.getElementById('uiType');
+  const $uiPalette  = document.getElementById('uiPalette');
+  const $uiParticles= document.getElementById('uiParticles');
+  const $uiAuto     = document.getElementById('uiAuto');
+  const $uiFps      = document.getElementById('uiFps');
+  const $chipAuto   = document.getElementById('chipAuto');
+  const $chipTypeDot = document.getElementById('chipTypeDot');
+  const $chipPaletteDot = document.getElementById('chipPaletteDot');
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 5 · Resize handling — DPR-aware                       ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, CFG.DPR_CAP);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width  = Math.max(1, Math.floor(W * DPR));
+    canvas.height = Math.max(1, Math.floor(H * DPR));
+    canvas.style.width  = W + 'px';
+    canvas.style.height = H + 'px';
+  }
+  resize();
+  window.addEventListener('resize', resize, { passive: true });
+  window.addEventListener('orientationchange', resize, { passive: true });
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 6 · launch(x, y, type, palette, dragVec?)            ║
+  // ║   Spawns a burst at (x,y) following the given type's rules.    ║
+  // ║   Optional dragVec biases each particle angle toward the       ║
+  // ║   pointer-drag direction (drag length scales the bias).        ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  function launch(x, y, typeName, paletteName, dragVec) {
+    if (document.body.classList) document.body.classList.add('interacted');
+
+    const type    = TYPES[typeName]      || TYPES.chrysanthemum;
+    const palGen  = PALETTES[paletteName] || PALETTES.neon;
+    const count   = type.count();
+    const baseHue = type.hueBase ? type.hueBase() : palGen();
+    const hueSpr  = type.hueSpread;
+
+    // Pre-compute drag-bias (only if user actually dragged)
+    let dragAng = 0, dragT = 0;
+    if (dragVec) {
+      const len = Math.hypot(dragVec.x, dragVec.y);
+      if (len > CFG.DRAG_DEAD) {
+        dragAng = Math.atan2(dragVec.y, dragVec.x);
+        dragT   = Math.min(len / CFG.DRAG_MAX_DIST, 1);  // 0..1
+      }
+    }
+
+    let burstShake = type.shakeOnLaunch || 0;
+    // Random tiny shake for big chrysanthemums
+    if (!burstShake && count > 1900 && Math.random() < 0.4) burstShake = 3;
+    if (burstShake) addShake(burstShake);
+
+    let i = 0;
+    while (i < count && alive < CFG.PARTICLE_LIMIT) {
+      const p   = P[alive++];
+      const ang = type.angle(i, count);
+      const spd = type.speed();
+
+      // Apply drag bias — mix particle angle toward drag angle
+      let finalAng = ang;
+      if (dragT > 0) {
+        let delta = dragAng - ang;
+        // Wrap delta to shortest signed angle
+        while (delta >  Math.PI) delta -= Math.PI * 2;
+        while (delta < -Math.PI) delta += Math.PI * 2;
+        finalAng = ang + delta * dragT * 0.85;
+      }
+
+      p.x  = x;
+      p.y  = y;
+      p.vx = Math.cos(finalAng) * spd;
+      p.vy = Math.sin(finalAng) * spd;
+      p.hue   = (baseHue + (Math.random() - 0.5) * hueSpr + 360) % 360;
+      p.sat   = 95 + Math.random() * 5;
+      p.light = 55 + Math.random() * 15;
+      p.life  = 1;
+      p.decay = type.decay();
+      p.size  = type.size();
+      p.onGround = false;
+
+      // Behaviour flags
+      p.splitDelay   = (type.special === 'split')  ? (18 + ((Math.random() * 14) | 0)) : -1;
+      p.strobePhase  = (type.special === 'strobe') ? Math.random() * Math.PI * 2      : 0;
+      p.strobeRate   = (type.special === 'strobe') ? (0.30 + Math.random() * 0.35)     : 0;
+
+      i++;
+    }
+
+    // Burst flash — sized per type
+    const flashR = (typeName === 'palm') ? 130 : (count > 1500 ? 95 : 70);
+    F.push({ x: x, y: y, hue: baseHue, life: 1, maxR: flashR });
+  }
+
+  function addShake(amount) {
+    shakeAmt = Math.max(shakeAmt, amount);
+  }
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 7 · Update — physics + behaviour + kill              ║
+  // ║   Going backward keeps the swap-and-pop kill O(1) correct.     ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  function update() {
+    const gy = H - 1;
+
+    for (let i = alive - 1; i >= 0; i--) {
+      const p = P[i];
+
+      if (!p.onGround) {
+        // Euler integration (v = v + a ; x = x + v)
+        p.vy += CFG.GRAVITY;
+        p.vx *= CFG.AIR_DRAG;
+        p.vy *= CFG.AIR_DRAG;
+        p.x  += p.vx;
+        p.y  += p.vy;
+
+        // Ground contact → bounce + tangential friction
+        if (p.y >= gy) {
+          p.y  = gy;
+          p.vy = -p.vy * CFG.GROUND_BOUNCE;
+          p.vx = p.vx * CFG.GROUND_FRICT;
+          if (Math.abs(p.vy) < 0.5) { p.onGround = true; p.vy = 0; }
+        }
+        if (p.x < -20 || p.x > W + 20) { kill(i); continue; }
+      } else {
+        p.vx *= CFG.SLIDE_FRICT;
+        p.x  += p.vx;
+        if (Math.abs(p.vx) < CFG.SLIDE_STOP) p.vx = 0;
+      }
+
+      // ── Crossette mid-air split ──
+      if (p.splitDelay > 0) {
+        p.splitDelay--;
+        if (p.splitDelay === 0 && alive < CFG.PARTICLE_LIMIT - 3) {
+          splitFrom(p, i);
+          kill(i);
+          continue;
+        }
+      }
+
+      // ── Strobe phase progression ──
+      if (p.strobeRate > 0) {
+        p.strobePhase += p.strobeRate;
+      }
+
+      // NaN / Infinity guards (defensive)
+      if (!isFinite(p.x) || !isFinite(p.y) || !isFinite(p.vx) || !isFinite(p.vy)) {
+        kill(i);
+        continue;
+      }
+
+      // Life decay → soft fade-out
+      p.life -= p.decay;
+      if (p.life <= 0) kill(i);
+    }
+
+    // Burst-flash decay
+    for (let i = F.length - 1; i >= 0; i--) {
+      F[i].life -= 0.07;
+      if (F[i].life <= 0) F.splice(i, 1);
+    }
+
+    // Camera shake decay
+    if (shakeAmt > 0.15) {
+      shakeX = (Math.random() - 0.5) * shakeAmt;
+      shakeY = (Math.random() - 0.5) * shakeAmt;
+      shakeAmt *= CFG.SHAKE_DECAY;
+    } else {
+      shakeAmt = 0; shakeX = 0; shakeY = 0;
+    }
+  }
+
+  // Crossette split — fan original direction into 3 sub-particles
+  function splitFrom(src, _srcIdx) {
+    const baseAng = Math.atan2(src.vy, src.vx);
+    const baseSpd = Math.hypot(src.vx, src.vy);
+    for (let j = 0; j < 3; j++) {
+      if (alive >= CFG.PARTICLE_LIMIT) break;
+      const p2 = P[alive++];
+      const splitAng = baseAng + (j - 1) * 0.5 + (Math.random() - 0.5) * 0.15;
+      const spd      = baseSpd * 0.55 + 1.4 + Math.random() * 1.2;
+      p2.x  = src.x;
+      p2.y  = src.y;
+      p2.vx = Math.cos(splitAng) * spd;
+      p2.vy = Math.sin(splitAng) * spd;
+      p2.hue   = (src.hue + (Math.random() - 0.5) * 30 + 360) % 360;
+      p2.sat   = src.sat;
+      p2.light = src.light;
+      p2.life  = 1;
+      p2.decay = 0.005 + Math.random() * 0.008;            // split kids last ~2-3s for visibility
+      p2.size  = Math.max(src.size * 0.7, 0.8);
+      p2.onGround = false;
+      p2.splitDelay  = -1;        // no recursive splits
+      p2.strobePhase = 0;
+      p2.strobeRate  = 0;
+    }
+  }
+
+  // Swap-and-pop O(1)
+  function kill(i) {
+    const last = alive - 1;
+    if (i !== last) P[i] = P[last];
+    alive--;
+  }
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 8 · Render — fade + aim line + flashes + particles    ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  function render() {
+    // Apply DPR scale + camera shake together
+    ctx.setTransform(DPR, 0, 0, DPR, shakeX, shakeY);
+
+    // 1) Trail fade — semi-transparent overlay creates comet-style trails
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(2, 2, 12, ' + CFG.TRAIL_FADE + ')';
+    ctx.fillRect(-shakeX, -shakeY, W + Math.abs(shakeX) * 2, H + Math.abs(shakeY) * 2);
+
+    // 2) Drag aim-line preview (only while user holds + drags)
+    if (drag && drag.alive) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
+      ctx.beginPath();
+      ctx.moveTo(drag.sx, drag.sy);
+      ctx.lineTo(drag.x, drag.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const len = Math.hypot(drag.dx, drag.dy);
+      if (len > 30) {
+        const ang = Math.atan2(drag.dy, drag.dx);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.beginPath();
+        ctx.moveTo(drag.x, drag.y);
+        ctx.lineTo(drag.x - Math.cos(ang - 0.4) * 12, drag.y - Math.sin(ang - 0.4) * 12);
+        ctx.lineTo(drag.x - Math.cos(ang + 0.4) * 12, drag.y - Math.sin(ang + 0.4) * 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 3) Burst-flash glows (additive radial gradients)
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < F.length; i++) {
+      const f = F[i];
+      const r = (1 - f.life) * f.maxR + 14;
+      const gr = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+      gr.addColorStop(0,    'hsla(' + f.hue + ', 100%, 90%, ' + (f.life * 0.9) + ')');
+      gr.addColorStop(0.35, 'hsla(' + f.hue + ', 100%, 65%, ' + (f.life * 0.45) + ')');
+      gr.addColorStop(1,    'hsla(' + f.hue + ', 100%, 50%, 0)');
+      ctx.fillStyle = gr;
+      ctx.fillRect(f.x - r, f.y - r, r * 2, r * 2);
+    }
+
+    // 4) Particles — additive blend + per-particle glitter + optional strobe
+    for (let i = 0; i < alive; i++) {
+      const p = P[i];
+      const glitter = 0.55 + Math.random() * 0.45;
+      let strobeBoost = 1;
+      if (p.strobeRate > 0) {
+        // Soft pulse: ~30% min alpha, ~100% max alpha, sine-cycling
+        strobeBoost = 0.30 + 0.70 * (Math.sin(p.strobePhase) * 0.5 + 0.5);
+      }
+      const a = p.life * glitter * strobeBoost;
+      if (a < 0.012) continue;
+
+      const h = (p.hue + (((Math.random() - 0.5) * 8) | 0) + 360) % 360;
+      const s = p.sat | 0;
+      const l = p.light | 0;
+      const sz = p.size;
+      ctx.fillStyle = 'hsla(' + h + ',' + s + '%,' + l + '%,' + a + ')';
+      ctx.fillRect(p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
+
+      // Punchy inner core for larger particles
+      if (sz > 2.5) {
+        ctx.fillStyle = 'hsla(' + h + ', 100%, 92%, ' + (a * 0.85) + ')';
+        ctx.fillRect(p.x - 0.5, p.y - 0.5, 1, 1);
+      }
+    }
+  }
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 9 · Input — drag-launch + keyboard                    ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  function pointerXY(e) {
+    if (e.touches && e.touches.length) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    if (e.changedTouches && e.changedTouches.length) return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+    return { x: e.clientX, y: e.clientY };
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    const p = pointerXY(e);
+    drag = { sx: p.x, sy: p.y, x: p.x, y: p.y, dx: 0, dy: 0, alive: true };
+  }, { passive: false });
+
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag || !drag.alive) return;
+    const p = pointerXY(e);
+    drag.x  = p.x;
+    drag.y  = p.y;
+    drag.dx = p.x - drag.sx;
+    drag.dy = p.y - drag.sy;
+  }, { passive: true });
+
+  function endDrag(e, cancelled) {
+    if (!drag) return;
+    e && e.preventDefault();
+    const d = drag;
+    drag = null;
+    if (cancelled) return;
+    const len = Math.hypot(d.dx, d.dy);
+    launch(d.sx, d.sy, currentType, currentPalette,
+           len > CFG.DRAG_DEAD ? { x: d.dx, y: d.dy } : null);
+  }
+
+  canvas.addEventListener('pointerup',     function (e) { endDrag(e, false); }, { passive: false });
+  canvas.addEventListener('pointercancel', function (e) { endDrag(e, true);  }, { passive: false });
+  // pointerleave intentionally NOT bound — Playwright synthesised events can
+  // fire spurious pointerleave that would cancel otherwise-valid drags.
+
+  // Tap = same flow but drag delta is ~zero ⇒ no bias
+  canvas.addEventListener('touchstart',  function (e) { e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('touchend',    function (e) { e.preventDefault(); }, { passive: false });
+
+  // ── Keyboard ──
+  window.addEventListener('keydown', function (e) {
+    if (e.key >= '1' && e.key <= '6') {
+      currentType = TYPE_ORDER[parseInt(e.key, 10) - 1];
+      updateUI();
+      return;
+    }
+    if (e.key === 'p' || e.key === 'P') {
+      let i = PALETTE_ORDER.indexOf(currentPalette);
+      currentPalette = PALETTE_ORDER[(i + 1) % PALETTE_ORDER.length];
+      updateUI();
+      return;
+    }
+    if (e.key === ' ') {
+      autoShow = !autoShow;
+      if (!autoShow) {
+        if (autoShowTimer) { clearTimeout(autoShowTimer); autoShowTimer = null; }
+      } else {
+        scheduleAutoShow();
+      }
+      updateUI();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'c' || e.key === 'C') {
+      alive = 0;            // clear all particles
+      F.length = 0;          // clear flashes
+      return;
+    }
+  });
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 10 · UI sync + auto-show scheduler + welcome         ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  function updateUI() {
+    $uiType.textContent     = currentType.toUpperCase() + ' · ' + TYPE_ORDER.indexOf(currentType);
+    $uiPalette.textContent  = currentPalette.toUpperCase() + ' · P';
+    $uiAuto.textContent     = autoShow ? 'AUTO ON' : 'AUTO OFF';
+    $chipAuto.classList.toggle('is-on', autoShow);
+    $chipTypeDot.style.background    = typeColor(currentType);
+    $chipTypeDot.style.color         = typeColor(currentType);
+    $chipPaletteDot.style.background = paletteColor(currentPalette);
+    $chipPaletteDot.style.color      = paletteColor(currentPalette);
+  }
+
+  function typeColor(name) {
+    switch (name) {
+      case 'ring'      : return '#5cd6ff';
+      case 'willow'    : return '#ffb84d';
+      case 'crossette' : return '#ff77dd';
+      case 'palm'      : return '#ff5577';
+      case 'strobe'    : return '#a4ff52';
+      default          : return '#cc88ff';
+    }
+  }
+
+  function paletteColor(name) {
+    switch (name) {
+      case 'sunset'   : return '#ff6644';
+      case 'aurora'   : return '#44ffcc';
+      case 'twilight' : return '#aa66ff';
+      case 'candy'    : return '#ff66aa';
+      case 'ember'    : return '#ff5522';
+      default         : return '#ffffff';
+    }
+  }
+
+  function scheduleAutoShow() {
+    if (!autoShow) return;
+    const delay = CFG.AUTO_MIN + Math.random() * (CFG.AUTO_MAX - CFG.AUTO_MIN);
+    autoShowTimer = setTimeout(function () {
+      if (!autoShow) return;
+      if (alive < CFG.PARTICLE_LIMIT * CFG.AUTO_POOL_CEIL) {
+        const typeKeys = TYPE_ORDER;
+        const type  = typeKeys[(Math.random() * typeKeys.length) | 0];
+        const x = W * 0.15 + Math.random() * W * 0.70;
+        const y = H * 0.18 + Math.random() * H * 0.30;
+        launch(x, y, type, currentPalette, null);
+      }
+      scheduleAutoShow();
+    }, delay);
+  }
+
+  function welcome(n, delay) {
+    setTimeout(function () {
+      if (alive < CFG.PARTICLE_LIMIT * CFG.AUTO_POOL_CEIL) {
+        const x = W * (0.18 + Math.random() * 0.64);
+        const y = H * (0.18 + Math.random() * 0.32);
+        // Each welcome firework is a different type to showcase the engine
+        const t = TYPE_ORDER[3 - n];        // n=3 → crossette, n=2 → palm, n=1 → ring
+        launch(x, y, t, PALETTE_ORDER[n - 1], null);
+      }
+      if (n > 1) welcome(n - 1, 400 + Math.random() * 350);
+    }, delay);
+  }
+
+  // ╔════════════════════════════════════════════════════════════════╗
+  // ║  SECTION 11 · Main loop                                        ║
+  // ╚════════════════════════════════════════════════════════════════╝
+  let lastStatsAt = 0;
+  let lastShownAlive = -1;
+  function loop(now) {
+    // FPS rolling average
+    if (lastFrameAt > 0) {
+      const dt = now - lastFrameAt;
+      if (dt > 0) fpsEMA = fpsEMA * 0.92 + (1000 / dt) * 0.08;
+    }
+    lastFrameAt = now;
+
+    update();
+    render();
+
+    // Update particles chip every frame — gate so DOM churn is only when count
+    // changes by ≥20 (or hits zero). Avoids layout thrash, gives live readout.
+    if (alive === 0 || Math.abs(alive - lastShownAlive) >= 20) {
+      lastShownAlive = alive;
+      $uiParticles.textContent = 'PARTICLES · ' + alive;
+    }
+    // Throttle FPS chip to ~5 Hz (cosmetics only)
+    if (now - lastStatsAt > 200) {
+      lastStatsAt = now;
+      $uiFps.textContent = 'FPS · ' + (fpsEMA | 0);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  // ── Boot ──
+  updateUI();
+  welcome(3, 250);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
