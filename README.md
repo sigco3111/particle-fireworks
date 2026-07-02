@@ -98,7 +98,7 @@ python3 -m http.server 8000
 
 ---
 
-## 🛠️ 기술 스택 (Tech Stack)
+## Tech Stack
 
 | 영역 | 사용 기술 |
 |---|---|

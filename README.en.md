@@ -101,7 +101,7 @@ Minimal interaction by design. No control panels, no HUD, no settings UI — **j
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 |---|---|
