@@ -1,3 +1,7 @@
 .DS_Store
 *.log
 node_modules/
+
+# OpenCode / oh-my-openagent workflow 잔재
+.omo/
+.codegraph
