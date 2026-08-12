@@ -8,7 +8,7 @@
 
 ## 🎬 라이브 데모 (Live Demo)
 
-> **👉 [https://particle-fireworks.vercel.app/](https://particle-fireworks.vercel.app/)** — 브라우저에서 바로 실행 (60fps)
+> **👉 [https://sigco3111.github.io/particle-fireworks/](https://sigco3111.github.io/particle-fireworks/)** — 브라우저에서 바로 실행 (60fps)
 
 | | |
 |---|---|
@@ -66,7 +66,7 @@ Simple physics (v = v + a) works well. The "glitter" can be random opacity flick
 ## 🚀 실행 방법 (Quick Start)
 
 ### 방법 1: 라이브 데모 (가장 간단)
-위 [Live Demo](https://particle-fireworks.vercel.app/) 링크 클릭 → 클릭 → 즐기기.
+위 [Live Demo](https://sigco3111.github.io/particle-fireworks/) 링크 클릭 → 클릭 → 즐기기.
 
 ### 방법 2: 그냥 브라우저로 열기
 ```bash
